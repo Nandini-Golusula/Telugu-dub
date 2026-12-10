@@ -5,7 +5,6 @@
     android:layout_height="match_parent"
     android:background="#0B1020"
     android:fillViewport="true">
-
     <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
@@ -14,7 +13,6 @@
         android:paddingTop="26dp"
         android:paddingEnd="20dp"
         android:paddingBottom="28dp">
-
         <TextView
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
@@ -23,12 +21,11 @@
             android:paddingTop="7dp"
             android:paddingEnd="12dp"
             android:paddingBottom="7dp"
-            android:text="LIVE SYSTEM AUDIO TRANSLATOR"
+            android:text="NO API KEY • ON-DEVICE AI"
             android:textColor="#9E9AFF"
             android:textSize="10sp"
             android:textStyle="bold"
             android:letterSpacing="0.08" />
-
         <TextView
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
@@ -36,17 +33,14 @@
             android:text="Your lectures.\nIn Telugu."
             android:textColor="#F7F8FF"
             android:textSize="34sp"
-            android:textStyle="bold"
-            android:lineSpacingExtra="1dp" />
-
+            android:textStyle="bold" />
         <TextView
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="8dp"
-            android:text="Floating captions and Telugu voice while you use another app."
+            android:text="Live Telugu dubbing from eligible system playback audio. No microphone recording and no OpenAI account or API key."
             android:textColor="#A8B0C8"
             android:textSize="15sp" />
-
         <com.google.android.material.card.MaterialCardView
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
@@ -56,55 +50,37 @@
             app:cardElevation="0dp"
             app:strokeColor="#2A3553"
             app:strokeWidth="1dp">
-
             <LinearLayout
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:orientation="vertical"
                 android:padding="18dp">
-
                 <TextView
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:text="01  CONNECT TRANSCRIPTION"
+                    android:text="01  OFFLINE LANGUAGE ENGINE"
                     android:textColor="#8D8AFB"
                     android:textSize="11sp"
-                    android:textStyle="bold"
-                    android:letterSpacing="0.06" />
-
+                    android:textStyle="bold" />
+                <TextView
+                    android:id="@+id/tvModelStatus"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="12dp"
+                    android:text="Speech recognition uses your phone's on-device speech service. English/Hindi → Telugu translation uses downloadable ML Kit language models. Telugu voice uses Android Text-to-speech."
+                    android:textColor="#E0E5F5"
+                    android:textSize="14sp"
+                    android:lineSpacingExtra="3dp" />
                 <TextView
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:layout_marginTop="10dp"
-                    android:text="OpenAI API key"
-                    android:textColor="#F1F3FC"
-                    android:textSize="14sp"
-                    android:textStyle="bold" />
-
-                <EditText
-                    android:id="@+id/editApiKey"
-                    android:layout_width="match_parent"
-                    android:layout_height="52dp"
-                    android:layout_marginTop="7dp"
-                    android:backgroundTint="#5C6382"
-                    android:hint="Paste your API key"
-                    android:inputType="textPassword"
-                    android:paddingStart="12dp"
-                    android:paddingEnd="12dp"
-                    android:singleLine="true"
-                    android:textColor="#FFFFFF"
-                    android:textColorHint="#7E89A7" />
-
-                <TextView
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:layout_marginTop="7dp"
-                    android:text="Used only for speech transcription. The key stays in this app's private storage; never share it or upload it to GitHub. API usage may cost money."
-                    android:textColor="#9BA6C2"
-                    android:textSize="12sp" />
+                    android:text="Connect to Wi-Fi once to download offline English/Hindi speech packs, Telugu translation models and Telugu voice data. External audio injection support depends on your Android speech provider."
+                    android:textColor="#D4B98A"
+                    android:textSize="12sp"
+                    android:lineSpacingExtra="3dp" />
             </LinearLayout>
         </com.google.android.material.card.MaterialCardView>
-
         <com.google.android.material.card.MaterialCardView
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
@@ -114,22 +90,18 @@
             app:cardElevation="0dp"
             app:strokeColor="#2A3553"
             app:strokeWidth="1dp">
-
             <LinearLayout
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:orientation="vertical"
                 android:padding="18dp">
-
                 <TextView
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:text="02  VOICE SETTINGS"
+                    android:text="02  TELUGU VOICE"
                     android:textColor="#8D8AFB"
                     android:textSize="11sp"
-                    android:textStyle="bold"
-                    android:letterSpacing="0.06" />
-
+                    android:textStyle="bold" />
                 <TextView
                     android:id="@+id/tvSpeedLabel"
                     android:layout_width="match_parent"
@@ -139,7 +111,6 @@
                     android:textColor="#F1F3FC"
                     android:textSize="14sp"
                     android:textStyle="bold" />
-
                 <SeekBar
                     android:id="@+id/seekVoiceSpeed"
                     android:layout_width="match_parent"
@@ -148,17 +119,15 @@
                     android:progress="20"
                     android:progressTint="#8D8AFB"
                     android:thumbTint="#B3ADFF" />
-
                 <TextView
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:layout_marginTop="4dp"
-                    android:text="Telugu voice uses the voice installed on your phone. You can change its voice in Android Text-to-speech settings."
+                    android:text="Choose an installed Telugu voice in Android Text-to-speech settings. Female voice is preferred when the engine provides one."
                     android:textColor="#9BA6C2"
                     android:textSize="12sp" />
             </LinearLayout>
         </com.google.android.material.card.MaterialCardView>
-
         <com.google.android.material.card.MaterialCardView
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
@@ -168,22 +137,18 @@
             app:cardElevation="0dp"
             app:strokeColor="#2A3553"
             app:strokeWidth="1dp">
-
             <LinearLayout
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:orientation="vertical"
                 android:padding="18dp">
-
                 <TextView
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:text="03  PERMISSIONS &amp; STATUS"
+                    android:text="03  PERMISSIONS & STATUS"
                     android:textColor="#8D8AFB"
                     android:textSize="11sp"
-                    android:textStyle="bold"
-                    android:letterSpacing="0.06" />
-
+                    android:textStyle="bold" />
                 <TextView
                     android:id="@+id/tvPermStatus"
                     android:layout_width="match_parent"
@@ -192,7 +157,6 @@
                     android:text="Checking permissions…"
                     android:textColor="#E0E5F5"
                     android:textSize="14sp" />
-
                 <com.google.android.material.button.MaterialButton
                     android:id="@+id/btnGrantOverlay"
                     style="@style/Widget.MaterialComponents.Button.OutlinedButton"
@@ -204,24 +168,14 @@
                     android:textColor="#B9B4FF"
                     app:cornerRadius="14dp"
                     app:strokeColor="#6C63D9" />
-
-                <TextView
-                    android:id="@+id/tvModelStatus"
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:layout_marginTop="8dp"
-                    android:text="English and Hindi translation models download on first use."
-                    android:textColor="#9BA6C2"
-                    android:textSize="12sp" />
             </LinearLayout>
         </com.google.android.material.card.MaterialCardView>
-
         <com.google.android.material.button.MaterialButton
             android:id="@+id/btnStartDubbing"
             android:layout_width="match_parent"
             android:layout_height="60dp"
             android:layout_marginTop="22dp"
-            android:text="Start system-audio dubbing"
+            android:text="Start offline Telugu dubbing"
             android:textAllCaps="false"
             android:textColor="#FFFFFF"
             android:textSize="16sp"
@@ -230,7 +184,6 @@
             app:cornerRadius="17dp"
             app:icon="@android:drawable/ic_media_play"
             app:iconTint="#FFFFFF" />
-
         <com.google.android.material.button.MaterialButton
             android:id="@+id/btnStopDubbing"
             style="@style/Widget.MaterialComponents.Button.OutlinedButton"
@@ -242,21 +195,19 @@
             android:textColor="#FF9AAB"
             app:cornerRadius="15dp"
             app:strokeColor="#8A4058" />
-
         <TextView
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="16dp"
-            android:text="HOW IT WORKS\nAndroid captures eligible playback audio from another app (not microphone input). Speech is transcribed online, then translated to Telugu on-device and spoken aloud. Keep this app running in the background."
+            android:text="HOW IT WORKS\nSystem playback audio → on-device speech recognition → downloaded English/Hindi-to-Telugu translation → Android Telugu speech. Audio stays on-device when your speech provider honors offline mode and external audio input."
             android:textColor="#8E9AB7"
             android:textSize="12sp"
             android:lineSpacingExtra="3dp" />
-
         <TextView
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="10dp"
-            android:text="LIMITATION\nSome video apps block system-audio capture. If the video player itself mutes its audio track, there may be no audio signal left to translate. Android cannot override those restrictions."
+            android:text="LIMITATION\nSome apps block playback capture. Protected or muted source tracks, or speech providers that do not support external audio injection, may prevent dubbing."
             android:textColor="#D4B98A"
             android:textSize="12sp"
             android:lineSpacingExtra="3dp" />
