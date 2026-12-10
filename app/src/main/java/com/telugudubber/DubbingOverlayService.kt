@@ -110,6 +110,12 @@ class DubbingOverlayService : Service(), TextToSpeech.OnInitListener {
         if (status == TextToSpeech.SUCCESS) {
             val result = tts?.setLanguage(Locale("te", "IN"))
             ttsReady = result != TextToSpeech.LANG_MISSING_DATA && result != TextToSpeech.LANG_NOT_SUPPORTED
+            // Prefer an installed Telugu voice whose engine name indicates a female voice, if available.
+            val teluguVoices = tts?.voices?.filter { it.locale.language == "te" }.orEmpty()
+            val preferredVoice = teluguVoices.firstOrNull {
+                it.name.contains("female", ignoreCase = true) || it.name.contains("tef", ignoreCase = true)
+            }
+            if (preferredVoice != null) tts?.voice = preferredVoice
             tts?.setSpeechRate(voiceSpeed)
             if (ttsReady) synchronized(pendingSpeech) {
                 while (pendingSpeech.isNotEmpty()) speakNow(pendingSpeech.removeFirst())
