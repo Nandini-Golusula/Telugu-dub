@@ -2,219 +2,137 @@ package com.telugudubber
 
 import android.Manifest
 import android.app.Activity
+import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.media.projection.MediaProjectionManager
+import android.net.Uri
+import android.os.Build
 import android.os.Bundle
-import android.speech.RecognitionListener
-import android.speech.RecognizerIntent
-import android.speech.SpeechRecognizer
-import android.speech.tts.TextToSpeech
-import android.view.Gravity
-import android.widget.*
-import org.json.JSONObject
-import java.net.HttpURLConnection
-import java.net.URL
-import java.net.URLEncoder
+import android.provider.Settings
+import android.widget.EditText
+import android.widget.SeekBar
+import android.widget.TextView
+import android.widget.Toast
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.appcompat.app.AppCompatActivity
+import androidx.core.content.ContextCompat
+import com.google.android.material.button.MaterialButton
 import java.util.Locale
-import java.util.concurrent.Executors
 
-class MainActivity : Activity(), TextToSpeech.OnInitListener {
-    private var recognizer: SpeechRecognizer? = null
-    private var tts: TextToSpeech? = null
-    private var running = false
-    @Volatile private var speaking = false
-    private lateinit var status: TextView
-    private lateinit var heard: TextView
-    private lateinit var translated: TextView
-    private lateinit var startButton: Button
-    private lateinit var language: Spinner
-    private val worker = Executors.newSingleThreadExecutor()
+class MainActivity : AppCompatActivity() {
+    private lateinit var apiKeyInput: EditText
+    private lateinit var permissionStatus: TextView
+    private lateinit var speedLabel: TextView
+    private var voiceSpeed = 1.0f
+
+    private val permissionLauncher = registerForActivityResult(
+        ActivityResultContracts.RequestMultiplePermissions()
+    ) { refreshPermissionStatus() }
+
+    private val projectionLauncher = registerForActivityResult(
+        ActivityResultContracts.StartActivityForResult()
+    ) { result ->
+        if (result.resultCode == Activity.RESULT_OK && result.data != null) {
+            val key = apiKeyInput.text.toString().trim()
+            getSharedPreferences("dub_settings", Context.MODE_PRIVATE).edit()
+                .putString("openai_key", key)
+                .putFloat("voice_speed", voiceSpeed)
+                .apply()
+
+            val serviceIntent = Intent(this, DubbingOverlayService::class.java).apply {
+                putExtra(DubbingOverlayService.EXTRA_RESULT_CODE, result.resultCode)
+                putExtra(DubbingOverlayService.EXTRA_RESULT_DATA, result.data)
+                putExtra(DubbingOverlayService.EXTRA_API_KEY, key)
+                putExtra(DubbingOverlayService.EXTRA_VOICE_SPEED, voiceSpeed)
+            }
+            ContextCompat.startForegroundService(this, serviceIntent)
+            Toast.makeText(this, "Telugu Dub Copilot is running over other apps.", Toast.LENGTH_LONG).show()
+            moveTaskToBack(true)
+        } else {
+            Toast.makeText(this, "System audio capture permission was not granted.", Toast.LENGTH_LONG).show()
+        }
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        tts = TextToSpeech(this, this)
-        buildScreen()
-        if (!SpeechRecognizer.isRecognitionAvailable(this)) status.text = "Speech recognition is not available on this phone."
-    }
+        setContentView(R.layout.activity_main)
 
-    private fun buildScreen() {
-        val root = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(28, 36, 28, 24)
-            gravity = Gravity.TOP
-        }
-        root.addView(TextView(this).apply {
-            text = "తెలుగు Lecture Dubber"
-            textSize = 27f
-            setTextColor(0xFF4527A0.toInt())
-        })
-        root.addView(TextView(this).apply {
-            text = "Play a lecture aloud near your phone. I’ll listen, translate and speak Telugu."
-            textSize = 16f
-            setPadding(0, 16, 0, 18)
-        })
-        root.addView(TextView(this).apply { text = "Lecture language"; textSize = 15f })
-        language = Spinner(this)
-        language.adapter = ArrayAdapter(this, android.R.layout.simple_spinner_dropdown_item, listOf("Hindi", "English"))
-        root.addView(language)
-        startButton = Button(this).apply {
-            text = "Start live Telugu dubbing"
-            setOnClickListener { if (running) stopListening() else requestAndStart() }
-        }
-        root.addView(startButton)
-        status = TextView(this).apply {
-            text = "Status: Ready"
-            textSize = 15f
-            setPadding(0, 14, 0, 14)
-        }
-        root.addView(status)
-        root.addView(TextView(this).apply { text = "Heard"; textSize = 18f })
-        heard = TextView(this).apply { text = "Your lecture words will appear here."; textSize = 16f; setPadding(0, 6, 0, 16) }
-        root.addView(heard)
-        root.addView(TextView(this).apply { text = "Telugu translation"; textSize = 18f })
-        translated = TextView(this).apply { text = "తెలుగు అనువాదం ఇక్కడ కనిపిస్తుంది."; textSize = 20f; setPadding(0, 6, 0, 16) }
-        root.addView(translated)
-        root.addView(TextView(this).apply {
-            text = "Important: This first build listens through the phone microphone. Keep the lecture audible on a nearby speaker; muting the original lecture will stop the app hearing it. Direct capture of audio inside another app is not included yet. Internet and a Telugu text-to-speech voice are required."
-            textSize = 13f
-            setTextColor(0xFF666666.toInt())
-            setPadding(0, 16, 0, 0)
-        })
-        setContentView(ScrollView(this).apply { addView(root) })
-    }
+        apiKeyInput = findViewById(R.id.editApiKey)
+        permissionStatus = findViewById(R.id.tvPermStatus)
+        speedLabel = findViewById(R.id.tvSpeedLabel)
 
-    override fun onInit(result: Int) {
-        if (result == TextToSpeech.SUCCESS) {
-            val langResult = tts?.setLanguage(Locale("te", "IN"))
-            if (langResult == TextToSpeech.LANG_MISSING_DATA || langResult == TextToSpeech.LANG_NOT_SUPPORTED) {
-                status.text = "Telugu voice data is missing. Install Telugu speech data in Android Text-to-Speech settings."
+        val prefs = getSharedPreferences("dub_settings", Context.MODE_PRIVATE)
+        apiKeyInput.setText(prefs.getString("openai_key", ""))
+        voiceSpeed = prefs.getFloat("voice_speed", 1.0f)
+
+        val speed = findViewById<SeekBar>(R.id.seekVoiceSpeed)
+        speed.progress = ((voiceSpeed - 0.8f) * 100f).toInt().coerceIn(0, 100)
+        updateSpeedLabel()
+        speed.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+            override fun onProgressChanged(seekBar: SeekBar?, progress: Int, fromUser: Boolean) {
+                voiceSpeed = 0.8f + progress / 100f
+                updateSpeedLabel()
             }
-            tts?.setSpeechRate(0.94f)
+            override fun onStartTrackingTouch(seekBar: SeekBar?) {}
+            override fun onStopTrackingTouch(seekBar: SeekBar?) {}
+        })
+
+        findViewById<MaterialButton>(R.id.btnGrantOverlay).setOnClickListener {
+            if (!Settings.canDrawOverlays(this)) {
+                startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName")))
+            } else {
+                Toast.makeText(this, "Floating window permission is already enabled.", Toast.LENGTH_SHORT).show()
+            }
         }
+
+        findViewById<MaterialButton>(R.id.btnStartDubbing).setOnClickListener { startDubbing() }
+        findViewById<MaterialButton>(R.id.btnStopDubbing).setOnClickListener {
+            stopService(Intent(this, DubbingOverlayService::class.java))
+            Toast.makeText(this, "Dubbing stopped.", Toast.LENGTH_SHORT).show()
+        }
+
+        askRuntimePermissions()
     }
 
-    private fun requestAndStart() {
-        if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
-            requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), 44)
-        } else startListening()
+    override fun onResume() {
+        super.onResume()
+        refreshPermissionStatus()
     }
 
-    override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
-        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
-        if (requestCode == 44 && grantResults.firstOrNull() == PackageManager.PERMISSION_GRANTED) startListening()
-        else status.text = "Microphone permission is required."
+    private fun updateSpeedLabel() {
+        speedLabel.text = String.format(Locale.US, "Telugu voice speed  %.2fx", voiceSpeed)
     }
 
-    private fun startListening() {
-        if (!SpeechRecognizer.isRecognitionAvailable(this)) {
-            status.text = "No speech recognition service found. Enable Google app voice recognition."
+    private fun askRuntimePermissions() {
+        val permissions = mutableListOf(Manifest.permission.RECORD_AUDIO)
+        if (Build.VERSION.SDK_INT >= 33) permissions.add(Manifest.permission.POST_NOTIFICATIONS)
+        permissionLauncher.launch(permissions.toTypedArray())
+    }
+
+    private fun refreshPermissionStatus() {
+        val overlay = Settings.canDrawOverlays(this)
+        val audioPermission = ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+        permissionStatus.text = "Floating window: " + if (overlay) "Ready" else "Needs permission"
+        permissionStatus.append("\nSystem playback capture permission: " + if (audioPermission) "Ready" else "Needs permission")
+    }
+
+    private fun startDubbing() {
+        val key = apiKeyInput.text.toString().trim()
+        if (key.isBlank()) {
+            apiKeyInput.error = "Enter an OpenAI API key to transcribe captured system audio."
             return
         }
-        running = true
-        startButton.text = "Stop dubbing"
-        status.text = "Listening… play the lecture aloud."
-        listenAgain()
-    }
-
-    private fun listenAgain() {
-        if (!running || speaking) return
-        recognizer?.destroy()
-        recognizer = SpeechRecognizer.createSpeechRecognizer(this).also { sr ->
-            sr.setRecognitionListener(object : RecognitionListener {
-                override fun onReadyForSpeech(params: Bundle?) { status.text = "Listening…" }
-                override fun onBeginningOfSpeech() {}
-                override fun onRmsChanged(rmsdB: Float) {}
-                override fun onBufferReceived(buffer: ByteArray?) {}
-                override fun onEndOfSpeech() { status.text = "Processing speech…" }
-                override fun onError(error: Int) { if (running && !speaking) srRetry() }
-                override fun onResults(results: Bundle?) {
-                    val phrase = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull().orEmpty()
-                    if (phrase.isNotBlank()) translateAndSpeak(phrase) else srRetry()
-                }
-                override fun onPartialResults(partialResults: Bundle?) {}
-                override fun onEvent(eventType: Int, params: Bundle?) {}
-            })
-            val locale = if (language.selectedItemPosition == 0) "hi-IN" else "en-IN"
-            val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
-                putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-                putExtra(RecognizerIntent.EXTRA_LANGUAGE, locale)
-                putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, locale)
-                putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, false)
-                putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1)
-            }
-            try { sr.startListening(intent) } catch (_: Exception) { srRetry() }
+        if (!Settings.canDrawOverlays(this)) {
+            Toast.makeText(this, "First allow Display over other apps.", Toast.LENGTH_LONG).show()
+            startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName")))
+            return
         }
-    }
-
-    private fun srRetry() {
-        if (running && !speaking) status.postDelayed({ if (running && !speaking) listenAgain() }, 700)
-    }
-
-    private fun translateAndSpeak(phrase: String) {
-        heard.text = phrase
-        status.text = "Translating…"
-        val from = if (language.selectedItemPosition == 0) "hi" else "en"
-        worker.execute {
-            try {
-                val encoded = URLEncoder.encode(phrase, "UTF-8")
-                val url = URL("https://api.mymemory.translated.net/get?q=$encoded&langpair=$from|te")
-                val connection = (url.openConnection() as HttpURLConnection).apply {
-                    connectTimeout = 12000
-                    readTimeout = 12000
-                    requestMethod = "GET"
-                }
-                val response = connection.inputStream.bufferedReader().use { it.readText() }
-                connection.disconnect()
-                val telugu = JSONObject(response).getJSONObject("responseData").getString("translatedText")
-                runOnUiThread {
-                    translated.text = telugu
-                    if (running && telugu.isNotBlank()) {
-                        speaking = true
-                        recognizer?.cancel()
-                        status.text = "Speaking Telugu…"
-                        tts?.speak(telugu, TextToSpeech.QUEUE_FLUSH, null, "telugu_line")
-                    } else srRetry()
-                }
-            } catch (_: Exception) {
-                runOnUiThread {
-                    status.text = "Translation failed. Check internet and try again."
-                    srRetry()
-                }
-            }
+        if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+            askRuntimePermissions()
+            return
         }
-    }
-
-    override fun onStart() {
-        super.onStart()
-        tts?.setOnUtteranceProgressListener(object : android.speech.tts.UtteranceProgressListener() {
-            override fun onStart(utteranceId: String?) {}
-            override fun onDone(utteranceId: String?) {
-                speaking = false
-                runOnUiThread { if (running) listenAgain() }
-            }
-            @Deprecated("Deprecated in Java")
-            override fun onError(utteranceId: String?) {
-                speaking = false
-                runOnUiThread { if (running) listenAgain() }
-            }
-        })
-    }
-
-    private fun stopListening() {
-        running = false
-        speaking = false
-        recognizer?.cancel()
-        recognizer?.destroy()
-        recognizer = null
-        tts?.stop()
-        startButton.text = "Start live Telugu dubbing"
-        status.text = "Stopped"
-    }
-
-    override fun onDestroy() {
-        stopListening()
-        tts?.shutdown()
-        worker.shutdownNow()
-        super.onDestroy()
+        val manager = getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
+        projectionLauncher.launch(manager.createScreenCaptureIntent())
     }
 }
