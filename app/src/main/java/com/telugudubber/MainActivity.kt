@@ -10,10 +10,7 @@ import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
 import android.speech.tts.TextToSpeech
 import android.view.Gravity
-import android.view.View
 import android.widget.*
-import androidx.core.app.ActivityCompat
-import androidx.core.content.ContextCompat
 import org.json.JSONObject
 import java.net.HttpURLConnection
 import java.net.URL
@@ -25,7 +22,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
     private var recognizer: SpeechRecognizer? = null
     private var tts: TextToSpeech? = null
     private var running = false
-    private var speaking = false
+    @Volatile private var speaking = false
     private lateinit var status: TextView
     private lateinit var heard: TextView
     private lateinit var translated: TextView
@@ -37,9 +34,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         super.onCreate(savedInstanceState)
         tts = TextToSpeech(this, this)
         buildScreen()
-        if (!SpeechRecognizer.isRecognitionAvailable(this)) {
-            status.text = "Speech recognition is not available on this phone."
-        }
+        if (!SpeechRecognizer.isRecognitionAvailable(this)) status.text = "Speech recognition is not available on this phone."
     }
 
     private fun buildScreen() {
@@ -48,12 +43,11 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
             setPadding(28, 36, 28, 24)
             gravity = Gravity.TOP
         }
-        val title = TextView(this).apply {
+        root.addView(TextView(this).apply {
             text = "తెలుగు Lecture Dubber"
             textSize = 27f
             setTextColor(0xFF4527A0.toInt())
-        }
-        root.addView(title)
+        })
         root.addView(TextView(this).apply {
             text = "Play a lecture aloud near your phone. I’ll listen, translate and speak Telugu."
             textSize = 16f
@@ -61,8 +55,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         })
         root.addView(TextView(this).apply { text = "Lecture language"; textSize = 15f })
         language = Spinner(this)
-        language.adapter = ArrayAdapter(this, android.R.layout.simple_spinner_dropdown_item,
-            listOf("Hindi", "English"))
+        language.adapter = ArrayAdapter(this, android.R.layout.simple_spinner_dropdown_item, listOf("Hindi", "English"))
         root.addView(language)
         startButton = Button(this).apply {
             text = "Start live Telugu dubbing"
@@ -82,7 +75,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         translated = TextView(this).apply { text = "తెలుగు అనువాదం ఇక్కడ కనిపిస్తుంది."; textSize = 20f; setPadding(0, 6, 0, 16) }
         root.addView(translated)
         root.addView(TextView(this).apply {
-            text = "Note: Keep lecture audio audible near the phone microphone. Internet and Google speech recognition are required. This first version listens through the microphone; it does not capture protected in-app audio directly."
+            text = "Important: This first build listens through the phone microphone. Keep the lecture audible on a nearby speaker; muting the original lecture will stop the app hearing it. Direct capture of audio inside another app is not included yet. Internet and a Telugu text-to-speech voice are required."
             textSize = 13f
             setTextColor(0xFF666666.toInt())
             setPadding(0, 16, 0, 0)
@@ -101,8 +94,8 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
     }
 
     private fun requestAndStart() {
-        if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
-            ActivityCompat.requestPermissions(this, arrayOf(Manifest.permission.RECORD_AUDIO), 44)
+        if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+            requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), 44)
         } else startListening()
     }
 
@@ -133,9 +126,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                 override fun onRmsChanged(rmsdB: Float) {}
                 override fun onBufferReceived(buffer: ByteArray?) {}
                 override fun onEndOfSpeech() { status.text = "Processing speech…" }
-                override fun onError(error: Int) {
-                    if (running && !speaking) srRetry()
-                }
+                override fun onError(error: Int) { if (running && !speaking) srRetry() }
                 override fun onResults(results: Bundle?) {
                     val phrase = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull().orEmpty()
                     if (phrase.isNotBlank()) translateAndSpeak(phrase) else srRetry()
@@ -143,10 +134,11 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                 override fun onPartialResults(partialResults: Bundle?) {}
                 override fun onEvent(eventType: Int, params: Bundle?) {}
             })
+            val locale = if (language.selectedItemPosition == 0) "hi-IN" else "en-IN"
             val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
                 putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-                putExtra(RecognizerIntent.EXTRA_LANGUAGE, if (language.selectedItemPosition == 0) "hi-IN" else "en-IN")
-                putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, if (language.selectedItemPosition == 0) "hi-IN" else "en-IN")
+                putExtra(RecognizerIntent.EXTRA_LANGUAGE, locale)
+                putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, locale)
                 putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, false)
                 putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1)
             }
@@ -155,17 +147,15 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
     }
 
     private fun srRetry() {
-        if (running && !speaking) {
-            status.postDelayedSafe { listenAgain() }
-        }
+        if (running && !speaking) status.postDelayed({ if (running && !speaking) listenAgain() }, 700)
     }
 
     private fun translateAndSpeak(phrase: String) {
         heard.text = phrase
         status.text = "Translating…"
+        val from = if (language.selectedItemPosition == 0) "hi" else "en"
         worker.execute {
             try {
-                val from = if (language.selectedItemPosition == 0) "hi" else "en"
                 val encoded = URLEncoder.encode(phrase, "UTF-8")
                 val url = URL("https://api.mymemory.translated.net/get?q=$encoded&langpair=$from|te")
                 val connection = (url.openConnection() as HttpURLConnection).apply {
@@ -185,7 +175,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                         tts?.speak(telugu, TextToSpeech.QUEUE_FLUSH, null, "telugu_line")
                     } else srRetry()
                 }
-            } catch (e: Exception) {
+            } catch (_: Exception) {
                 runOnUiThread {
                     status.text = "Translation failed. Check internet and try again."
                     srRetry()
@@ -219,10 +209,6 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         tts?.stop()
         startButton.text = "Start live Telugu dubbing"
         status.text = "Stopped"
-    }
-
-    private fun TextView.postDelayedSafe(action: () -> Unit) {
-        postDelayed({ if (running && !speaking) action() }, 700)
     }
 
     override fun onDestroy() {
