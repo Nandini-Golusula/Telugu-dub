@@ -13,6 +13,7 @@ android {
         targetSdk = 34
         versionCode = 4
         versionName = "4.0"
+        ndk { abiFilters += setOf("arm64-v8a") }
     }
 
     compileOptions {
