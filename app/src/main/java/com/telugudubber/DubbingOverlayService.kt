@@ -23,6 +23,10 @@ import android.os.Bundle
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
+import android.os.ParcelFileDescriptor
+import android.speech.RecognitionListener
+import android.speech.RecognizerIntent
+import android.speech.SpeechRecognizer
 import android.speech.tts.TextToSpeech
 import android.view.Gravity
 import android.view.LayoutInflater
@@ -37,25 +41,20 @@ import com.google.mlkit.nl.translate.TranslateLanguage
 import com.google.mlkit.nl.translate.Translation
 import com.google.mlkit.nl.translate.Translator
 import com.google.mlkit.nl.translate.TranslatorOptions
-import org.json.JSONObject
 import java.io.ByteArrayOutputStream
-import java.io.DataOutputStream
-import java.net.HttpURLConnection
-import java.net.URL
-import java.nio.ByteBuffer
-import java.nio.ByteOrder
 import java.util.Locale
 import java.util.concurrent.ArrayBlockingQueue
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.atomic.AtomicReference
 import kotlin.concurrent.thread
 
 class DubbingOverlayService : Service(), TextToSpeech.OnInitListener {
     companion object {
         const val EXTRA_RESULT_CODE = "result_code"
         const val EXTRA_RESULT_DATA = "result_data"
-        const val EXTRA_API_KEY = "api_key"
         const val EXTRA_VOICE_SPEED = "voice_speed"
         const val ACTION_STOP = "com.telugudubber.STOP"
         private const val CHANNEL_ID = "telugu_dub_v4"
@@ -78,7 +77,6 @@ class DubbingOverlayService : Service(), TextToSpeech.OnInitListener {
     private var minimized = false
     @Volatile private var running = false
     @Volatile private var paused = false
-    private var apiKey = ""
     private var voiceSpeed = 1.0f
     private var tts: TextToSpeech? = null
     @Volatile private var ttsReady = false
@@ -91,11 +89,40 @@ class DubbingOverlayService : Service(), TextToSpeech.OnInitListener {
     private var captureThread: Thread? = null
     private var processor: ExecutorService = Executors.newSingleThreadExecutor()
     private var lastTranscript = ""
+    private var speechRecognizer: SpeechRecognizer? = null
+    @Volatile private var activeRecognitionLatch: CountDownLatch? = null
+    @Volatile private var activeTranscript: AtomicReference<String>? = null
+    @Volatile private var activeRecognitionError: AtomicReference<String>? = null
+    @Volatile private var activeDetectedLanguage: AtomicReference<String>? = null
 
     override fun onCreate() {
         super.onCreate()
         windowManager = getSystemService(Context.WINDOW_SERVICE) as WindowManager
         tts = TextToSpeech(this, this)
+        if (Build.VERSION.SDK_INT >= 31 && SpeechRecognizer.isOnDeviceRecognitionAvailable(this)) {
+            speechRecognizer = SpeechRecognizer.createOnDeviceSpeechRecognizer(this)
+            speechRecognizer?.setRecognitionListener(object : RecognitionListener {
+                override fun onReadyForSpeech(params: Bundle?) {}
+                override fun onBeginningOfSpeech() {}
+                override fun onRmsChanged(rmsdB: Float) {}
+                override fun onBufferReceived(buffer: ByteArray?) {}
+                override fun onEndOfSpeech() {}
+                override fun onError(error: Int) {
+                    activeRecognitionError?.set("On-device speech recognizer error: $error")
+                    activeRecognitionLatch?.countDown()
+                }
+                override fun onResults(results: Bundle?) {
+                    val phrase = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull().orEmpty()
+                    activeTranscript?.set(phrase)
+                    activeRecognitionLatch?.countDown()
+                }
+                override fun onPartialResults(partialResults: Bundle?) {}
+                override fun onEvent(eventType: Int, params: Bundle?) {}
+                override fun onLanguageDetection(results: Bundle) {
+                    activeDetectedLanguage?.set(results.getString(SpeechRecognizer.DETECTED_LANGUAGE).orEmpty())
+                }
+            })
+        }
         englishTranslator = Translation.getClient(
             TranslatorOptions.Builder().setSourceLanguage(TranslateLanguage.ENGLISH)
                 .setTargetLanguage(TranslateLanguage.TELUGU).build()
@@ -130,7 +157,6 @@ class DubbingOverlayService : Service(), TextToSpeech.OnInitListener {
             stopSelf()
             return START_NOT_STICKY
         }
-        apiKey = intent?.getStringExtra(EXTRA_API_KEY).orEmpty()
         voiceSpeed = intent?.getFloatExtra(EXTRA_VOICE_SPEED, 1.0f) ?: 1.0f
         tts?.setSpeechRate(voiceSpeed)
         startAsForeground()
@@ -139,8 +165,8 @@ class DubbingOverlayService : Service(), TextToSpeech.OnInitListener {
         val resultData: Intent? = if (Build.VERSION.SDK_INT >= 33) {
             intent?.getParcelableExtra(EXTRA_RESULT_DATA, Intent::class.java)
         } else intent?.getParcelableExtra(EXTRA_RESULT_DATA)
-        if (resultCode != Activity.RESULT_OK || resultData == null || apiKey.isBlank()) {
-            updateState("Missing system audio permission or API key.")
+        if (resultCode != Activity.RESULT_OK || resultData == null) {
+            updateState("Missing system audio capture permission.")
             stopSelf()
             return START_NOT_STICKY
         }
@@ -330,7 +356,7 @@ class DubbingOverlayService : Service(), TextToSpeech.OnInitListener {
                 } catch (_: InterruptedException) {
                     break
                 } catch (e: Exception) {
-                    updateState("Translation error: " + (e.message ?: "Check network and API key."))
+                    updateState("Translation error: " + (e.message ?: "Check offline speech and translation packs."))
                 }
             }
         }
@@ -350,7 +376,7 @@ class DubbingOverlayService : Service(), TextToSpeech.OnInitListener {
     }
 
     private fun processAudioChunk(pcm: ByteArray) {
-        val transcript = transcribe(toWav(pcm))
+        val transcript = transcribe(pcm)
         if (transcript.isBlank() || transcript == lastTranscript) return
         lastTranscript = transcript
         val language = try {
@@ -369,60 +395,73 @@ class DubbingOverlayService : Service(), TextToSpeech.OnInitListener {
         }
     }
 
-    private fun transcribe(wav: ByteArray): String {
-        val boundary = "----TeluguDubCopilot" + System.currentTimeMillis()
-        val connection = URL("https://api.openai.com/v1/audio/transcriptions").openConnection() as HttpURLConnection
-        connection.requestMethod = "POST"
-        connection.doOutput = true
-        connection.connectTimeout = 25000
-        connection.readTimeout = 65000
-        connection.setRequestProperty("Authorization", "Bearer " + apiKey)
-        connection.setRequestProperty("Content-Type", "multipart/form-data; boundary=" + boundary)
-        DataOutputStream(connection.outputStream).use { output ->
-            fun field(name: String, value: String) {
-                output.writeBytes("--" + boundary + "\r\n")
-                output.writeBytes("Content-Disposition: form-data; name=\"" + name + "\"\r\n\r\n")
-                output.writeBytes(value + "\r\n")
-            }
-            field("model", "whisper-1")
-            field("response_format", "json")
-            output.writeBytes("--" + boundary + "\r\n")
-            output.writeBytes("Content-Disposition: form-data; name=\"file\"; filename=\"lecture.wav\"\r\n")
-            output.writeBytes("Content-Type: audio/wav\r\n\r\n")
-            output.write(wav)
-            output.writeBytes("\r\n--" + boundary + "--\r\n")
+    private fun transcribe(pcm: ByteArray): String {
+        if (Build.VERSION.SDK_INT < 33) {
+            throw IllegalStateException("Android 13 or newer is required for external audio recognition.")
         }
-        val code = connection.responseCode
-        val response = if (code in 200..299) {
-            connection.inputStream.bufferedReader().use { it.readText() }
-        } else {
-            val error = connection.errorStream?.bufferedReader()?.use { it.readText() } ?: "HTTP " + code
-            connection.disconnect()
-            throw IllegalStateException(error)
-        }
-        connection.disconnect()
-        return JSONObject(response).optString("text").trim()
-    }
+        val recognizer = speechRecognizer
+            ?: throw IllegalStateException("On-device speech recognition is unavailable. Enable/install offline speech services.")
+        val pipe = ParcelFileDescriptor.createPipe()
+        val latch = CountDownLatch(1)
+        val transcript = AtomicReference("")
+        val error = AtomicReference("")
+        val detectedLanguage = AtomicReference("")
+        activeRecognitionLatch = latch
+        activeTranscript = transcript
+        activeRecognitionError = error
+        activeDetectedLanguage = detectedLanguage
 
-    private fun toWav(pcm: ByteArray): ByteArray {
-        val header = ByteBuffer.allocate(44).order(ByteOrder.LITTLE_ENDIAN)
-        header.put("RIFF".toByteArray())
-        header.putInt(36 + pcm.size)
-        header.put("WAVE".toByteArray())
-        header.put("fmt ".toByteArray())
-        header.putInt(16)
-        header.putShort(1)
-        header.putShort(1)
-        header.putInt(SAMPLE_RATE)
-        header.putInt(SAMPLE_RATE * 2)
-        header.putShort(2)
-        header.putShort(16)
-        header.put("data".toByteArray())
-        header.putInt(pcm.size)
-        return ByteArrayOutputStream().apply {
-            write(header.array())
-            write(pcm)
-        }.toByteArray()
+        val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+            putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+            putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, true)
+            putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, false)
+            putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1)
+            putExtra(RecognizerIntent.EXTRA_AUDIO_SOURCE, pipe[0])
+            putExtra(RecognizerIntent.EXTRA_AUDIO_SOURCE_CHANNEL_COUNT, 1)
+            putExtra(RecognizerIntent.EXTRA_AUDIO_SOURCE_ENCODING, android.media.AudioFormat.ENCODING_PCM_16BIT)
+            putExtra(RecognizerIntent.EXTRA_AUDIO_SOURCE_SAMPLING_RATE, SAMPLE_RATE)
+            if (Build.VERSION.SDK_INT >= 34) {
+                putExtra(RecognizerIntent.EXTRA_ENABLE_LANGUAGE_SWITCH, RecognizerIntent.LANGUAGE_SWITCH_BALANCED)
+                putStringArrayListExtra(
+                    RecognizerIntent.EXTRA_LANGUAGE_SWITCH_ALLOWED_LANGUAGES,
+                    arrayListOf("en-IN", "hi-IN")
+                )
+            } else putExtra(RecognizerIntent.EXTRA_LANGUAGE, "en-IN")
+        }
+
+        val started = CountDownLatch(1)
+        mainHandler.post {
+            try {
+                recognizer.startListening(intent)
+            } catch (e: Exception) {
+                error.set(e.message ?: "Could not start on-device recognition.")
+                latch.countDown()
+            } finally { started.countDown() }
+        }
+        try {
+            if (!started.await(5, TimeUnit.SECONDS)) throw IllegalStateException("Speech recognizer did not start.")
+            ParcelFileDescriptor.AutoCloseOutputStream(pipe[1]).use { output ->
+                output.write(pcm)
+                output.flush()
+            }
+            if (!latch.await(20, TimeUnit.SECONDS)) {
+                mainHandler.post { try { recognizer.cancel() } catch (_: Exception) {} }
+                throw IllegalStateException("On-device recognizer timed out. Check offline language packs.")
+            }
+            val result = transcript.get().trim()
+            if (result.isBlank()) {
+                throw IllegalStateException(error.get().ifBlank {
+                    "No speech recognized. Check English/Hindi offline packs and external-audio support."
+                })
+            }
+            return result
+        } finally {
+            try { pipe[0].close() } catch (_: Exception) {}
+            activeRecognitionLatch = null
+            activeTranscript = null
+            activeRecognitionError = null
+            activeDetectedLanguage = null
+        }
     }
 
     private fun speak(text: String) {
@@ -453,6 +492,8 @@ class DubbingOverlayService : Service(), TextToSpeech.OnInitListener {
         try { englishTranslator.close() } catch (_: Exception) {}
         try { hindiTranslator.close() } catch (_: Exception) {}
         try { languageId.close() } catch (_: Exception) {}
+        try { speechRecognizer?.cancel(); speechRecognizer?.destroy() } catch (_: Exception) {}
+        speechRecognizer = null
         try { tts?.stop(); tts?.shutdown() } catch (_: Exception) {}
         try { overlay?.let { windowManager.removeView(it) } } catch (_: Exception) {}
         overlay = null
