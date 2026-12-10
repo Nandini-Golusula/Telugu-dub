@@ -145,7 +145,7 @@
                 <TextView
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:text="03  PERMISSIONS & STATUS"
+                    android:text="03  PERMISSIONS &amp; STATUS"
                     android:textColor="#8D8AFB"
                     android:textSize="11sp"
                     android:textStyle="bold" />
